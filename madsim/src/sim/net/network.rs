@@ -1,5 +1,6 @@
 use super::{Payload, PayloadReceiver, PayloadSender};
 use crate::{rand::*, task::NodeId};
+use rand_distr::{Distribution, Exp1, StandardNormal};
 use serde::{Deserialize, Serialize};
 use std::{
     any::Any,
@@ -74,6 +75,27 @@ pub struct Config {
     /// The latency range of sending packets.
     #[serde(default = "default_send_latency")]
     pub send_latency: Range<Duration>,
+    /// Replaces `send_latency` if set.
+    #[serde(default)]
+    pub latency: Option<Latency>,
+}
+
+/// A distribution of the latency of sending packets.
+#[cfg_attr(docsrs, doc(cfg(madsim)))]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Clone, Copy)]
+pub enum Latency {
+    /// Normal distribution, clamped at zero.
+    Normal {
+        /// Mean latency.
+        mean: Duration,
+        /// Standard deviation of the latency.
+        std: Duration,
+    },
+    /// Exponential distribution.
+    Exponential {
+        /// Events per second, so the mean latency is `1 / rate` seconds.
+        rate: f64,
+    },
 }
 
 impl Default for Config {
@@ -81,6 +103,7 @@ impl Default for Config {
         Config {
             packet_loss_rate: 0.0,
             send_latency: default_send_latency(),
+            latency: None,
         }
     }
 }
@@ -94,6 +117,11 @@ impl Hash for Config {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.packet_loss_rate.to_bits().hash(state);
         self.send_latency.hash(state);
+        match self.latency {
+            Some(Latency::Normal { mean, std }) => (mean, std).hash(state),
+            Some(Latency::Exponential { rate }) => rate.to_bits().hash(state),
+            None => {}
+        }
     }
 }
 
@@ -285,7 +313,18 @@ impl Network {
         } else {
             self.stat.msg_count += 1;
             // TODO: special value for loopback
-            Some(self.rand.gen_range(config.send_latency))
+            Some(match config.latency {
+                None => self.rand.gen_range(config.send_latency),
+                Some(Latency::Normal { mean, std }) => {
+                    let z: f64 = StandardNormal.sample(&mut self.rand);
+                    let secs = mean.as_secs_f64() + std.as_secs_f64() * z;
+                    Duration::from_secs_f64(secs.max(0.0))
+                }
+                Some(Latency::Exponential { rate }) => {
+                    let x: f64 = Exp1.sample(&mut self.rand);
+                    Duration::from_secs_f64(x / rate)
+                }
+            })
         }
     }
 

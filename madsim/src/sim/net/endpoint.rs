@@ -427,6 +427,7 @@ mod tests {
                 Config {
                     packet_loss_rate: 0.0,
                     send_latency: Duration::from_secs(5)..Duration::from_millis(5001),
+                    latency: None,
                 },
             );
             net.set_link_config(
@@ -435,6 +436,7 @@ mod tests {
                 Config {
                     packet_loss_rate: 1.0,
                     send_latency: Duration::from_millis(1)..Duration::from_millis(10),
+                    latency: None,
                 },
             );
         });
